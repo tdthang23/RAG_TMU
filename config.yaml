@@ -1,0 +1,28 @@
+input_dir: data/raw
+metadata_registry: data/metadata/registry.csv
+output_dir: data/processed
+
+pdf:
+  ocr_mode: auto
+  ocr_language: vie+eng
+  ocr_dpi: 220
+  min_native_chars: 35
+  tesseract_cmd: null  # Windows: 'C:\Program Files\Tesseract-OCR\tesseract.exe'
+chunking:
+  max_chars: 950
+  overlap_chars: 120
+excel:
+  header_row: 1
+quality:
+  min_passage_chars: 12
+
+retrieval:
+  model: BAAI/bge-m3
+  qdrant_path: data/index/qdrant
+  collection: tmu_passages
+  dense_k: 20
+  sparse_k: 20
+  candidate_k: 30
+  top_k: 5
+  rrf_k: 60
+  batch_size: 4

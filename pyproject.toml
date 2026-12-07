@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "rag-tmu"
+version = "0.2.0"
+requires-python = ">=3.10"
+description = "TMU RAG: unified corpus, applicability-aware retrieval and answer verification"
+dependencies = [
+  "PyMuPDF>=1.24,<2", "python-docx>=1.1,<2",
+  "openpyxl>=3.1,<4", "Pillow>=10,<13", "pytesseract>=0.3.10,<1",
+  "PyYAML>=6,<7", "openai>=1.70,<3", "python-dotenv>=1,<2"
+]
+
+[project.optional-dependencies]
+rag = ["sentence-transformers>=3,<7", "qdrant-client>=1.12,<2"]
+xls = ["xlrd>=2,<3"]
+test = ["pytest>=8,<10", "reportlab>=4,<5"]
+all = ["sentence-transformers>=3,<7", "qdrant-client>=1.12,<2", "xlrd>=2,<3", "pytest>=8,<10", "reportlab>=4,<5"]
+
+[project.scripts]
+rag-tmu = "rag_tmu.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
