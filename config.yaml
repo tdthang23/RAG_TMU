@@ -7,7 +7,7 @@ pdf:
   ocr_language: vie+eng
   ocr_dpi: 220
   min_native_chars: 35
-  tesseract_cmd: null  # Windows: 'C:\Program Files\Tesseract-OCR\tesseract.exe'
+  tesseract_cmd: 'C:\Program Files\Tesseract-OCR\tesseract.exe'
 chunking:
   max_chars: 950
   overlap_chars: 120
