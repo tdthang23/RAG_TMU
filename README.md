@@ -1,121 +1,153 @@
-# RAG_TMU — Compact Thesis Pipeline
+# RAG_TMU — E0–E3 với Qwen3.5-4B Local
 
-**Một project, một corpus JSON/JSONL thống nhất, bốn cấu hình E0–E3.** Dành cho thực nghiệm RAG trong quản lý giáo dục TMU. Không fine-tune LLM; các thử nghiệm sử dụng chung embedding, dữ liệu, prompt và model API.
+Project thí nghiệm RAG về văn bản quản lý giáo dục TMU: **một corpus JSONL**, **một Hybrid Retriever**, và **bốn cấu hình E0–E3**. LLM Generator **và** Verifier đều chạy **local** bằng Qwen3.5-4B Q4 qua Ollama. **Không dùng Qwen3.5-Flash API, không cần API key, không huấn luyện/fine-tune.**
 
-## Cấu trúc
+## 1. Cấu trúc tối giản
 
 ```text
-RAG_TMU/
-├── config.yaml             # Ingestion + hybrid retrieval
-├── .env.example            # Mẫu cấu hình API Qwen (không chứa key)
-├── pyproject.toml          # Gói chính và các dependencies tùy chọn
-├── data/
-│   ├── raw/                # PDF / DOCX / XLS(X) nguồn (KHÔNG commit)
-│   ├── metadata/           # registry.csv thủ công (KHÔNG commit)
-│   ├── processed/          # documents.jsonl / passages.jsonl / báo cáo
-│   └── index/              # Qdrant local & index manifest
+RAG_TMU_Qwen35_4B_Local/
+├── config.yaml             # OCR, chunking, BGE-M3, Qdrant và Ollama
+├── pyproject.toml          # Dependencies của project
 ├── src/rag_tmu/
-│   ├── ingestion/          # bộ đọc file, metadata, structure, pipeline
-│   ├── io.py               # Read config và corpus
-│   ├── retrieval.py        # E0: BM25 + BGE-M3/Qdrant + RRF
-│   ├── applicability.py    # Module A: applicability-aware filtering/ranking
-│   ├── llm.py              # Qwen3.5-Flash API: Generator + verifier client
-│   ├── experiments.py      # E0/E1/E2/E3 chỉ khác cấu hình
-│   ├── evaluation.py       # Chạy QA batch, lưu kết quả và Recall@K
+│   ├── ingestion/          # PDF, Word, Excel -> metadata + JSON Corpus
+│   ├── io.py               # Nạp config/passages
+│   ├── retrieval.py        # BM25 + BGE-M3 + Qdrant + RRF
+│   ├── applicability.py    # Module A
+│   ├── llm.py              # Qwen3.5-4B Ollama: Generator và Verifier
+│   ├── experiments.py      # Bật/tắt Module A/B cho E0–E3
+│   ├── evaluation.py       # Batch QA và evidence Recall@K
 │   └── cli.py              # Một CLI duy nhất
-├── tests/                  # Offline ingestion, Qwen mocks, E0–E3
-└── results/                # Kết quả thực nghiệm (KHÔNG commit)
+├── data/
+│   ├── raw/                # Văn bản gốc; KHÔNG đưa lên Git
+│   ├── metadata/           # registry.example.csv; giữ registry.csv của mình
+│   ├── processed/          # JSON/JSONL đầu ra
+│   ├── index/              # Qdrant local, embedding/index manifest
+│   └── qa/                 # Bộ câu hỏi QA phục vụ đánh giá
+├── tests/                  # Unit tests offline, không tải model
+└── results/                # Kết quả thực nghiệm, KHÔNG commit
 ```
 
-## Cài đặt Windows / PowerShell
+## 2. Cài đặt trên Windows 11 / PowerShell
+
+### A. Ollama và Qwen3.5-4B
+
+Cài **Ollama** tại https://ollama.com/download, mở ứng dụng Ollama (thường tự chạy dịch vụ cục bộ). Trong PowerShell:
 
 ```powershell
+ollama --version
+ollama pull qwen3.5:4b-q4_K_M
+ollama list
+```
+
+Tag đã được công bố chính thức: https://ollama.com/library/qwen3.5:4b-q4_K_M (trọng số lượng tử hóa Q4_K_M khoảng 3.4 GB). **Không gõ `ollama pull qwen3.5`** nếu muốn cố định model 4B; tag `latest` có thể là kích thước khác.
+
+Nếu không kết nối được tại `127.0.0.1:11434`, mở Ollama hoặc chạy `ollama serve` **chỉ khi dịch vụ chưa chạy**. Không chạy nhiều Ollama server trên cùng cổng.
+
+### B. Cài thư viện Python
+
+```powershell
+cd "D:\path\to\RAG_TMU_Qwen35_4B_Local"
 py -3.11 -m venv .venv
 .\.venv\Scripts\Activate.ps1
-python -m pip install -U pip
+python -m pip install --upgrade pip
 python -m pip install -e ".[all]"
-Copy-Item .env.example .env
-# Mở .env, nhập DASHSCOPE_API_KEY và đúng QWEN_BASE_URL của khu vực sử dụng
 python -m pytest tests -q
+python -m rag_tmu doctor
 ```
 
-Nếu chỉ cần trích xuất dữ liệu, dùng `pip install -e ".[xls,test]"` (không phải tải BGE-M3). Định dạng `.xls` cần `xlrd`, PDF scan cần cài Tesseract OCR + `vie`, `eng` trên Windows. Trong `config.yaml`, điền `pdf.tesseract_cmd` nếu Tesseract chưa có trong PATH.
+Nếu chỉ kiểm thử local LLM/ingestion mà **chưa cần** BGE-M3, có thể cài `python -m pip install -e ".[xls,test]"`; chưa cần tải embedding model. **Ollama là phần mềm cài bên ngoài Python**, không tự cài bằng `pip`.
 
-**Không đưa API key, danh sách sinh viên cá nhân hoặc corpus có dữ liệu nhạy cảm lên GitHub hay API ngoài nếu chưa được phép.**
+PDF scan cần Tesseract OCR và ngôn ngữ `vie`, `eng`. Nếu Tesseract chưa có trong PATH, chỉnh `pdf.tesseract_cmd` trong `config.yaml`. Excel `.xls` sử dụng `xlrd` (có trong extra `[all]`).
 
-## Chạy toàn bộ pipeline
+## 3. Cấu hình Qwen local
 
-Sao chép văn bản thật vào `data/raw/` và registry đã rà soát vào `data/metadata/registry.csv` (có thể copy từ `registry.example.csv`).
+Trong `config.yaml`:
+
+```yaml
+llm:
+  model: qwen3.5:4b-q4_K_M
+  base_url: http://127.0.0.1:11434
+  num_ctx: 8192
+  temperature: 0
+  think: false
+  timeout: 240
+  keep_alive: 5m
+  generator_tokens: 900
+  verifier_tokens: 650
+```
+
+- `think: false`: không tạo reasoning trace để dễ đo token/latency trên các thí nghiệm E0–E3.
+- `num_ctx`: context window được **cấp phát** khi chạy local, không phải giới hạn lý thuyết 256K của model. Nếu GPU 8GB thiếu VRAM, thử `4096` và giảm số passage `retrieval.top_k`.
+- `generator_tokens`/`verifier_tokens`: giới hạn token sinh từng lượt.
+- `temperature: 0`: giảm tính ngẫu nhiên, **không bảo đảm** deterministic tuyệt đối.
+- Có thể ghi đè `llm.base_url` và `llm.model` bằng biến môi trường `OLLAMA_HOST` và `OLLAMA_MODEL` (tuỳ chọn); không cần `.env`, không cần `DASHSCOPE_API_KEY`.
+- Sử dụng API local gốc `POST /api/chat`, `think: false` và `format` JSON schema cho Verifier; thống kê từ `prompt_eval_count` và `eval_count` của Ollama.
+
+**GPU RTX 5060 8GB:** 4B Q4 có khả năng chạy local nhưng phải thử VRAM thực tế. BGE-M3 cũng cần GPU hoặc CPU, vì vậy nên index corpus offline, không cần giữ toàn bộ embedding model trên GPU khi không cần. Không nên giả định context 256K sẽ vừa 8GB VRAM. Dùng `ollama ps` để kiểm tra model đang chạy GPU hay CPU sau một lượt hỏi.
+
+## 4. Chạy E0–E3
+
+Chép văn bản vào `data/raw/`; copy `data/metadata/registry.example.csv` thành `registry.csv` rồi rà soát metadata. **Bộ dữ liệu không đi kèm ZIP để tránh đưa dữ liệu thật lên GitHub.**
 
 ```powershell
-# 1. PDF/DOCX/Excel -> JSON Corpus (giữ nguyên schema)
+# (1) PDF/Word/Excel -> JSON Corpus
 python -m rag_tmu ingest --config config.yaml
 
-# 2. passages.jsonl -> BGE-M3 dense vectors + Qdrant index
+# (2) BGE-M3 -> Qdrant embedded + BM25
 python -m rag_tmu index --config config.yaml
 
-# 3. Hỏi thử một câu trong mỗi cấu hình
+# (3) Kiểm tra model local đã tải và kết nối Ollama
+python -m rag_tmu doctor --config config.yaml
+
+# (4) Chạy thử từng cấu hình
 python -m rag_tmu ask --mode E0 --question "Quy định xét tốt nghiệp là gì?"
-python -m rag_tmu ask --mode E1 --question "Quy định áp dụng cho khóa 60?"
-python -m rag_tmu ask --mode E2 --question "Quy định áp dụng cho khóa 60?"
-python -m rag_tmu ask --mode E3 --question "Quy định áp dụng cho khóa 60?"
+python -m rag_tmu ask --mode E1 --question "Quy định xét tốt nghiệp áp dụng cho khóa 60?"
+python -m rag_tmu ask --mode E2 --question "Quy định xét tốt nghiệp áp dụng cho khóa 60?"
+python -m rag_tmu ask --mode E3 --question "Quy định xét tốt nghiệp áp dụng cho khóa 60?"
 ```
 
-CLI viết tương đương: `rag-tmu ingest`, `rag-tmu index`, `rag-tmu ask`.
+| Mode | BM25 + BGE-M3 + RRF | Module A: applicability | Module B: verification |
+|---|:---:|:---:|:---:|
+| E0 | ✓ | — | — |
+| E1 | ✓ | ✓ | — |
+| E2 | ✓ | — | ✓ |
+| E3 | ✓ | ✓ | ✓ |
 
-Lần đầu dùng embedding phải tải BGE-M3 về máy; **không cần tải LLM**, vì Generator/Verifier gọi Qwen3.5-Flash API. Qdrant dùng **embedded local mode** và lưu dữ liệu vào `data/index/qdrant`, không cần Docker. Không chạy song song nhiều tiến trình cùng mở Qdrant embedded path. Sau khi thay đổi corpus hoặc embedding model, **chạy `index` lại**.
+**E0/E1** gọi model một lượt để sinh câu trả lời; **E2/E3** gọi thêm một lượt để kiểm chứng. Cả bốn cấu hình dùng chung tag `qwen3.5:4b-q4_K_M`, không trộn API cloud với local. Nếu verifier trả JSON lỗi hoặc trích dẫn `passage_id` không tồn tại, pipeline báo lỗi thay vì âm thầm coi là `Supported`.
 
-## E0–E3: thí nghiệm ablation
+## 5. Đánh giá batch QA
 
-| Mode | Hybrid BM25 + Dense + RRF | Applicability Module A | Verification Module B |
-|:--|:--:|:--:|:--:|
-| E0 | Có | — | — |
-| E1 | Có | Có | — |
-| E2 | Có | — | Có |
-| E3 | Có | Có | Có |
-
-- **E0:** kết hợp BM25 cơ bản (regex tokenizer) và dense retrieval, gộp bằng RRF.
-- **E1:** giữ E0 và bổ sung Module A: chỉ loại khi **metadata đã verified có thông tin mâu thuẫn** với query; thiếu metadata vẫn được phép xếp hạng.
-- **E2:** giữ E0 và bổ sung Module B: kiểm tra một lượt toàn bộ câu trả lời qua Qwen API; nếu không đủ bằng chứng, *abstain* thay vì tự sửa.
-- **E3:** kết hợp Module A và B.
-
-Đây là **prototype có thể chạy để thử nghiệm**, không phải hệ thống production hay framework verification đã được chứng minh bằng nghiên cứu. Verifier Qwen có thể tự xác nhận sai, nên phải kiểm tra độ chính xác trên tập claim gán nhãn thủ công. Cơ chế rút thông tin `cohort/program/as_of` là rule-based đơn giản; chưa phân giải văn bản sửa đổi/thay thế và chưa hiểu ngoại lệ riêng từng khoản. Chất lượng OCR và tokenization tiếng Việt cũng cần kiểm tra thực nghiệm.
-
-## Chạy đánh giá QA E0–E3
-
-Chuẩn bị `data/qa/test.jsonl` (không commit nếu chứa nội dung nhạy cảm), mỗi dòng ví dụ:
+Tạo `data/qa/test.jsonl`, mỗi dòng ví dụ:
 
 ```json
 {"qa_id":"Q001","question":"Quy định dành cho K60 có hiệu lực từ khi nào?","gold_passage_ids":["DOC_xxx_P00001"]}
 ```
 
-Có thể thêm `gold_answer` và `required_facts` để chấm bằng người; runner **không gửi chúng vào LLM**.
+Có thể bổ sung `gold_answer` và `required_facts` để chấm thủ công; runner không đưa chúng vào prompt:
 
 ```powershell
 python -m rag_tmu evaluate --dataset data/qa/test.jsonl --output results/predictions.jsonl
 ```
 
-Xuất `results/predictions.jsonl` gồm dự thảo, câu trả lời cuối, evidence IDs, verifier label, latency, token usage và **evidence Recall@K** nếu có gold IDs. Kết quả **không tự tuyên bố Answer Correctness/Verifier F1**; những chỉ số này phải được đánh giá với gold answer hoặc bộ claim độc lập.
+Kết quả có draft answer, final answer, citations, verification label, token usage, latency và evidence Recall@K. `verification` là **phán đoán của Qwen**, không phải ground truth. Cần bộ claim gán nhãn thủ công để tính Verification Precision/Recall/F1. Hiện module kiểm chứng **một lượt ở mức câu trả lời**, không làm vòng lặp sửa đáp án.
 
-## Di chuyển từ repo cũ (quan trọng)
+## 6. Chuyển từ bản Flash API trước đó / đẩy GitHub
 
-1. Sao lưu riêng `data/raw/`, `data/metadata/registry.csv`, `data/processed/` và mọi `.env` hiện có. **Không xóa dữ liệu thật.**
-2. Thay mã nguồn repo cũ bằng phiên bản mới, đồng thời khôi phục `data/raw` + `registry.csv` + `.env` tại chỗ. Đừng copy nguyên dữ liệu thực tế vào ZIP/GitHub công khai.
-3. Cài lại package `python -m pip install -e ".[all]"`, chạy các test, sau đó `ingest` và `index`.
-4. Lệnh cũ `python -m tmu_corpus build` đổi thành `python -m rag_tmu ingest`. **Đã loại bỏ package `tmu_corpus` trùng lặp** để code gọn hơn.
-5. Xem `git status` trước khi commit; chỉ push source, tests, config và README. Đừng dùng `git push --force`.
+1. **Sao lưu** `data/raw/`, `data/metadata/registry.csv`, `data/qa/`, `results/` và corpus/index hiện tại nếu cần.
+2. Thay các file mã nguồn bằng project mới; **không commit dữ liệu thật**. Không copy `.env` cũ chứa API key vào project mới.
+3. Gỡ dependencies API cũ nếu muốn làm sạch môi trường: tạo `.venv` mới như ở bước 2 sẽ đơn giản hơn. `requests` thay `openai` và `python-dotenv` trong dependencies.
+4. `git status` -> `git add -A` -> `git commit -m "refactor: switch Qwen to local Ollama 4B"` -> `git push` trong thư mục Git repo hợp lệ (có `.git`). Nếu đang dùng repo mới `RAG_TMU_v2`, thay mã vào đó trước rồi push.
+5. Bản ZIP là source code, **không chứa trọng số Qwen**, BGE-M3, Qdrant index hoặc dữ liệu cá nhân.
 
-## Đã cố tình loại bỏ
+## 7. Lỗi thường gặp
 
-- Dữ liệu mẫu giả, `test_run_log.txt`, JSON sinh sẵn và các script trùng lặp.
-- Hai bản package cùng chức năng (`tmu_corpus` và `rag_tmu.preprocessing`).
-- Các thư mục framework/chức năng rỗng, các file tách E0/E1/E2/E3 sao chép code.
-- FastAPI/Streamlit chưa sử dụng: chỉ thêm khi thật sự cần giao diện demo, không trộn vào lớp thực nghiệm.
+- `Không kết nối được Ollama`: mở ứng dụng Ollama hoặc chạy `ollama serve`, kiểm tra `http://127.0.0.1:11434/api/tags`.
+- `model not found` / `doctor: installed=false`: chạy `ollama pull qwen3.5:4b-q4_K_M`.
+- Máy chậm / tràn VRAM: giảm `num_ctx` xuống 4096, giảm `top_k` hoặc chuyển BGE-M3 sang CPU.
+- JSON verifier bị lỗi: xem prompt/evidence và `verifier_tokens`; đừng ghi là claim Supported khi output không hợp lệ.
+- Thiếu `qdrant-client` hoặc `sentence-transformers`: `python -m pip install -e ".[rag]"`.
+- Không tìm thấy `passages.jsonl`: chạy `ingest` trước; thay đổi corpus hoặc embedding -> chạy lại `index`.
 
-## Kiểm tra lỗi
+**Giới hạn kiểm thử:** Unit tests chạy hoàn toàn offline bằng mock HTTP. Chưa thể xác nhận tốc độ GPU RTX 5060 8GB hoặc chất lượng đáp án TMU nếu chưa chạy Ollama + model và bộ QA thực tế trên máy của m.
 
-- Không có `DASHSCOPE_API_KEY`: tạo `.env` từ `.env.example` và dùng key đúng khu vực.
-- `qdrant-client`/`sentence-transformers` thiếu: cài `pip install -e ".[rag]"`.
-- `Vector index chưa tạo hoặc đã cũ`: chạy lại `python -m rag_tmu index`.
-- Các file `.xls` thiếu engine: `pip install -e ".[xls]"`.
-- File PDF scan thiếu text: cài Tesseract + Vietnamese language pack.
+Tham khảo API chính thức: https://docs.ollama.com/api/chat và https://docs.ollama.com/capabilities/structured-outputs
