@@ -27,18 +27,33 @@ class LLMResult:
     finish_reason: str | None
 
 
-def format_evidence(passages: Sequence[Mapping[str, Any]], max_passages: int = 5) -> str:
-    """Render evidence without modifying the unified JSONL corpus."""
+def format_evidence(
+    passages: Sequence[Mapping[str, Any]],
+    max_passages: int = 5,
+) -> str:
+
     chunks = []
+
     for p in list(passages)[:max_passages]:
         passage_id = str(p.get("passage_id") or "unknown")
         source = str(p.get("source_file") or "unknown")
-        locator = json.dumps(p.get("source_locator", []), ensure_ascii=False)
-        content = str(p.get("text") or p.get("raw_text") or "")[:4000]
-        chunks.append(
-            f"[PASSAGE {passage_id}]\nTệp nguồn: {source}\n"
-            f"Vị trí: {locator}\nNội dung:\n{content}"
+
+        locator = json.dumps(
+            p.get("source_locator", []),
+            ensure_ascii=False
         )
+
+        content = str(
+            p.get("text") or p.get("raw_text") or ""
+        )[:4000]
+
+        chunks.append(
+            f"passage_id: {passage_id}\n"
+            f"Tệp nguồn: {source}\n"
+            f"Vị trí: {locator}\n"
+            f"Nội dung:\n{content}"
+        )
+
     return "\n\n".join(chunks)
 
 
@@ -57,6 +72,36 @@ def _verifier_schema(answer_level: bool) -> dict[str, Any]:
         "additionalProperties": False,
     }
 
+def normalize_evidence_id(
+    evidence_id: str,
+    allowed_ids: set[str],
+) -> str:
+
+    evidence_id = evidence_id.strip()
+
+    # ID đã hợp lệ
+    if evidence_id in allowed_ids:
+        return evidence_id
+
+    # Loại bỏ các lỗi định dạng đã biết
+    prefixes = (
+        "PASSAGE_",
+        "PASSAGE ",
+    )
+
+    candidate = evidence_id.strip("[]").strip()
+
+    for prefix in prefixes:
+        if candidate.startswith(prefix):
+            candidate = candidate[len(prefix):].strip()
+            break
+
+    # Chỉ chấp nhận nếu ID sau chuẩn hóa thực sự tồn tại
+    if candidate in allowed_ids:
+        return candidate
+
+    # Giữ nguyên ID lỗi để parser phát hiện
+    return evidence_id
 
 class QwenLocalClient:
     """Thin Ollama client; pass a requests-compatible session to test offline."""
@@ -203,28 +248,84 @@ class QwenLocalClient:
         return self._complete(system, user, max_output_tokens=self.generator_tokens)
 
     @staticmethod
+    @staticmethod
     def _parse_verdict(
-        result: LLMResult,
-        passages: Sequence[Mapping[str, Any]],
-        *,
-        answer_level: bool,
+            result: LLMResult,
+            passages: Sequence[Mapping[str, Any]],
+            *,
+            answer_level: bool,
     ) -> dict[str, Any]:
+
         try:
             payload = json.loads(result.text)
         except json.JSONDecodeError as exc:
-            raise ValueError("Verifier không trả về JSON hợp lệ") from exc
-        if not isinstance(payload, dict) or payload.get("label") not in LABELS:
+            raise ValueError(
+                "Verifier không trả về JSON hợp lệ"
+            ) from exc
+
+        # 1. Kiểm tra label
+        if (
+                not isinstance(payload, dict)
+                or payload.get("label") not in LABELS
+        ):
             raise ValueError("Verifier trả nhãn không hợp lệ")
+
+        # 2. Lấy danh sách evidence IDs hợp lệ
         ids = payload.get("evidence_ids")
-        allowed_ids = {str(p.get("passage_id")) for p in passages}
-        if not isinstance(ids, list) or any(not isinstance(i, str) or i not in allowed_ids for i in ids):
-            raise ValueError("Verifier trả evidence_ids không hợp lệ")
+
+        allowed_ids = {
+            str(p["passage_id"])
+            for p in passages
+            if p.get("passage_id") is not None
+        }
+
+        # 3. Kiểm tra kiểu dữ liệu
+        if not isinstance(ids, list) or any(
+                not isinstance(i, str) for i in ids
+        ):
+            raise ValueError(
+                "Verifier trả evidence_ids sai định dạng"
+            )
+
+        # 4. Chuẩn hóa evidence IDs
+        normalized_ids = [
+            normalize_evidence_id(i, allowed_ids)
+            for i in ids
+        ]
+
+        # 5. Kiểm tra IDs sau chuẩn hóa
+        invalid_ids = [
+            i for i in normalized_ids
+            if i not in allowed_ids
+        ]
+
+        if invalid_ids:
+            raise ValueError(
+                f"Verifier trả evidence_ids không hợp lệ: "
+                f"{invalid_ids}"
+            )
+
+        # 6. Cập nhật IDs, loại bỏ trùng lặp
+        payload["evidence_ids"] = list(
+            dict.fromkeys(normalized_ids)
+        )
+
+        # 7. Kiểm tra reason
         if not isinstance(payload.get("reason"), str):
             raise ValueError("Verifier thiếu trường reason")
+
+        # 8. Kiểm tra unsupported_claims
         if answer_level:
             unsupported = payload.get("unsupported_claims")
-            if not isinstance(unsupported, list) or any(not isinstance(x, str) for x in unsupported):
-                raise ValueError("Verifier trả unsupported_claims không hợp lệ")
+
+            if not isinstance(unsupported, list) or any(
+                    not isinstance(x, str)
+                    for x in unsupported
+            ):
+                raise ValueError(
+                    "Verifier trả unsupported_claims không hợp lệ"
+                )
+
         return payload
 
     def verify_claim(
